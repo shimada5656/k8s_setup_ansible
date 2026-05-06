@@ -1,0 +1,29 @@
+# ------------------- 基本パッケージ -------------------
+common_packages:
+  - curl
+  - gnupg
+  - lsb-release
+  - apt-transport-https
+  - ca-certificates
+  - conntrack
+
+# ------------------- Containerd -------------------
+containerd_config_path: /etc/containerd/config.toml
+containerd_systemd_cgroup: true
+
+# ------------------- Kubernetes -------------------
+k8s_apt_repo_url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_version.split('.')[0] }}.{{ k8s_version.split('.')[1] }}/deb/"
+k8s_packages:
+  - kubelet
+  - kubeadm
+  - kubectl
+
+# ------------------- UFW ルール -------------------
+ufw_rules:
+  - { port: 22,     proto: tcp, rule: allow, comment: "SSH" }
+  - { port: 6443,  proto: tcp, rule: allow, comment: "K8s API" }
+  - { port: "2379:2380", proto: tcp, rule: allow, comment: "etcd client API" }
+  - { port: 10250, proto: tcp, rule: allow, comment: "kubelet" }
+  - { port: 10259, proto: tcp, rule: allow, comment: "scheduler" }
+  - { port: 10257, proto: tcp, rule: allow, comment: "controller‑manager" }
+  - { port: "30000:32767", proto: tcp, rule: allow, comment: "NodePort range" }

@@ -1,0 +1,86 @@
+---
+- name: ArgoCDのインストールと設定
+  hosts: master
+  become: true
+  tasks:
+    # 1. Helmのインストール
+    - name: Helmのインストールに必要なパッケージをインストール
+      ansible.builtin.apt:
+        name:
+          - curl
+          - gpg
+          - apt-transport-https
+        state: present
+        update_cache: yes
+
+    - name: HelmのGPGキーを追加
+      ansible.builtin.shell: |
+        curl -fsSL https://packages.buildkite.com/helm-linux/helm-debian/gpgkey | gpg --dearmor | sudo tee /usr/share/keyrings/helm.gpg > /dev/null
+
+    - name: HelmのAPTリポジトリを追加
+      ansible.builtin.lineinfile:
+        path: /etc/apt/sources.list.d/helm-stable-debian.list
+        line: "deb [signed-by=/usr/share/keyrings/helm.gpg] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main"
+        create: yes
+
+    - name: APTキャッシュを更新
+      ansible.builtin.apt:
+        update_cache: yes
+
+    - name: Helmをインストール
+      ansible.builtin.apt:
+        name: helm
+        state: present
+
+    # 2. Namespaceの作成
+    - name: ArgoCD用のNamespaceを作成
+      ansible.builtin.command: kubectl create namespace argocd
+      environment:
+        KUBECONFIG: "/home/{{ ansible_user }}/.kube/config"
+      become: true
+      become_user: "{{ ansible_user }}"
+      register: namespace_result
+      changed_when: "'already exists' not in namespace_result.stderr"
+      failed_when: "'already exists' not in namespace_result.stderr and namespace_result.rc != 0"
+
+    # 3. Helmリポジトリの追加
+    - name: ArgoCDのHelmリポジトリを追加
+      ansible.builtin.command: helm repo add argo https://argoproj.github.io/argo-helm
+      environment:
+        KUBECONFIG: "/home/{{ ansible_user }}/.kube/config"
+      become: true
+      become_user: "{{ ansible_user }}"
+      register: repo_add_result
+      changed_when: "'already exists' not in repo_add_result.stderr"
+
+    - name: Helmリポジトリを更新
+      ansible.builtin.command: helm repo update
+      environment:
+        KUBECONFIG: "/home/{{ ansible_user }}/.kube/config"
+      become: true
+      become_user: "{{ ansible_user }}"
+
+    # 4. ArgoCDのインストール
+    - name: ArgoCDをインストール
+      ansible.builtin.command: >
+        helm install argocd argo/argo-cd
+        --namespace argocd
+        --create-namespace
+        --wait
+      environment:
+        KUBECONFIG: "/home/{{ ansible_user }}/.kube/config"
+      become: true
+      become_user: "{{ ansible_user }}"
+      register: install_result
+      changed_when: "'cannot re-use a name that is still in use' not in install_result.stderr"
+      failed_when: "'cannot re-use a name that is still in use' not in install_result.stderr and install_result.rc != 0"
+
+    # 5. NodePortでの公開
+    - name: argocd-serverサービスをNodePortタイプに変更
+      ansible.builtin.command: kubectl patch svc argocd-server -n argocd -p '{"spec":{"type":"NodePort"}}'
+      environment:
+        KUBECONFIG: "/home/{{ ansible_user }}/.kube/config"
+      become: true
+      become_user: "{{ ansible_user }}"
+      register: service_patch_result
+      changed_when: service_patch_result.rc == 0

@@ -1,0 +1,20 @@
+---
+- name: 共通前提条件 (swap, sysctl, ufw, containerd, k8s packages)
+  hosts: all
+  become: true
+  roles:
+    - common
+    - containerd
+    - kubernetes
+
+- name: コントロールプレーンの初期化 & Calico デプロイ
+  hosts: master
+  become: true
+  roles:
+    - control_plane
+
+- name: ワーカーノードをクラスタへ参加
+  hosts: worker
+  become: true
+  roles:
+    - worker

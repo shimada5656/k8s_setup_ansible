@@ -1,0 +1,63 @@
+---
+# Docker リポジトリは containerd の公式パッケージが Ubuntu 24.04 に入っているので追加は不要
+# ただし Docker の GPG キーだけ取得しておく（万が一 Docker が必要になるケースに備える）
+
+- name: Add Docker GPG key (optional)
+  ansible.builtin.apt_key:
+    url: https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg
+    state: present
+  become: true
+  ignore_errors: true   # Docker が無くても構わない
+
+- name: Install containerd
+  ansible.builtin.apt:
+    name: containerd
+    state: present
+    update_cache: yes
+  become: true
+
+- name: Ensure /etc/containerd exists
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: '0755'
+  become: true
+
+- name: Generate default containerd config
+  ansible.builtin.command: containerd config default
+  register: containerd_cfg
+  changed_when: false
+  become: true
+
+- name: Write containerd config.toml
+  ansible.builtin.copy:
+    dest: "{{ containerd_config_path }}"
+    content: "{{ containerd_cfg.stdout }}"
+    mode: '0644'
+  become: true
+
+- name: Enable SystemdCgroup = true
+  ansible.builtin.replace:
+    path: "{{ containerd_config_path }}"
+    regexp: '^#?SystemdCgroup =.*'
+    replace: 'SystemdCgroup = {{ containerd_systemd_cgroup | bool | ternary("true","false") }}'
+  become: true
+  notify: Restart containerd
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: yes
+  become: true
+
+- name: Enable and start containerd
+  ansible.builtin.service:
+    name: containerd
+    enabled: true
+    state: started
+  become: true
+
+- name: Hold containerd package (prevent auto‑upgrade)
+  ansible.builtin.command: apt-mark hold containerd
+  args:
+    creates: /var/lib/apt/extended_states
+  become: true

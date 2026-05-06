@@ -1,0 +1,34 @@
+---
+# 1. GPG キー取得
+- name: Add Kubernetes apt GPG key
+  ansible.builtin.apt_key:
+    url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_version.split('.')[0] }}.{{ k8s_version.split('.')[1] }}/deb/Release.key"
+    state: present
+    keyring: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  become: true
+
+# 2. apt リポジトリ追加
+- name: Add Kubernetes apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] {{ k8s_apt_repo_url }} /"
+    filename: kubernetes
+    state: present
+    update_cache: yes
+  become: true
+
+# 3. パッケージインストール（最新バージョン）
+- name: Install kubelet, kubeadm, kubectl (latest)
+  ansible.builtin.apt:
+    name:
+      - kubelet
+      - kubeadm
+      - kubectl
+    state: present
+    update_cache: yes
+  become: true
+
+# 4. apt‑mark hold で自動アップデートを防止
+- name: Hold Kubernetes packages
+  ansible.builtin.command: apt-mark hold {{ item }}
+  loop: "{{ k8s_packages }}"
+  become: true
