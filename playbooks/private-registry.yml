@@ -1,0 +1,125 @@
+---
+- name: Deploy Private Container Registry
+  hosts: master
+  gather_facts: yes
+  vars:
+    registry_namespace: "container-registry"
+    registry_service_name: "private-registry"
+    registry_port: 5000
+    registry_image: "registry:2"
+    registry_storage_path: "/var/lib/registry"
+    registry_pvc_size: "10Gi"
+    # 認証設定（必要に応じて変更）
+    registry_auth_enabled: true
+
+  tasks:
+    - name: Create namespace for registry
+      kubernetes.core.k8s:
+        api_version: v1
+        kind: Namespace
+        name: "{{ registry_namespace }}"
+        state: present
+
+    - name: Generate htpasswd file for registry authentication
+      ansible.builtin.shell: |
+        echo "{{ registry_username }}:$(openssl passwd -stdin -apr1 <<< "{{ registry_password }}")" > /tmp/htpasswd
+      args:
+        executable: /bin/bash
+      when: registry_auth_enabled
+      delegate_to: localhost
+      run_once: true
+
+    - name: Create secret for registry authentication
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ registry_service_name }}-auth"
+            namespace: "{{ registry_namespace }}"
+          type: Opaque
+          data:
+            htpasswd: "{{ lookup('file', '/tmp/htpasswd') | b64encode }}"
+      when: registry_auth_enabled
+
+    - name: Create PersistentVolumeClaim for registry storage
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: "{{ registry_service_name }}-pvc"
+            namespace: "{{ registry_namespace }}"
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: "{{ registry_pvc_size }}"
+
+    - name: Deploy private container registry
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: "{{ registry_service_name }}"
+            namespace: "{{ registry_namespace }}"
+            labels:
+              app: "{{ registry_service_name }}"
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: "{{ registry_service_name }}"
+            template:
+              metadata:
+                labels:
+                  app: "{{ registry_service_name }}"
+              spec:
+                containers:
+                  - name: registry
+                    image: "{{ registry_image }}"
+                    ports:
+                      - containerPort: "{{ registry_port }}"
+                    env:
+                      - name: REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY
+                        value: "{{ registry_storage_path }}"
+                      - name: REGISTRY_AUTH_HTPASSWD_REALM
+                        value: "Registry Realm"
+                      - name: REGISTRY_AUTH_HTPASSWD_PATH
+                        value: "/auth/htpasswd"
+                    volumeMounts:
+                      - name: registry-storage
+                        mountPath: "{{ registry_storage_path }}"
+                      - name: auth
+                        mountPath: "/auth"
+                        readOnly: true
+                volumes:
+                  - name: registry-storage
+                    persistentVolumeClaim:
+                      claimName: "{{ registry_service_name }}-pvc"
+                  - name: auth
+                    secret:
+                      secretName: "{{ registry_service_name }}-auth"
+
+    - name: Create service for registry
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: "{{ registry_service_name }}"
+            namespace: "{{ registry_namespace }}"
+          spec:
+            selector:
+              app: "{{ registry_service_name }}"
+            ports:
+              - protocol: TCP
+                port: "{{ registry_port }}"
+                targetPort: "{{ registry_port }}"
+            type: ClusterIP

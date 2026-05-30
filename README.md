@@ -22,7 +22,8 @@
 │           └── all.yml        # 共通変数の定義
 ├── playbooks/
 │   ├── k8s-cluster-create.yml # メインのプレイブック
-│   └── argocd.yml             # ArgoCDインストール用プレイブック
+│   ├── argocd.yml             # ArgoCDインストール用プレイブック
+│   └── private-registry.yml   # プライベートコンテナレジストリデプロイ用プレイブック
 ├── roles/
 │   ├── common/                # 共通前提条件 (swap, sysctl, ufw, etc.)
 │   ├── containerd/            # containerdのインストールと設定
@@ -72,6 +73,19 @@ pod_cidr=192.168.0.0/16
 
 ### 4. クラスタの構築
 
+#### 4.1. SSHホストキーをknown_hostsに追加する
+
+各ターゲットホストに手動でSSH接続して、ホストキーをknown_hostsファイルに追加します：
+
+```bash
+ssh ubuntu@<MASTER_IP_ADDRESS>
+ssh ubuntu@<WORKER_IP_ADDRESS>
+```
+
+接続確認ができたら、各ホストからログアウトしてください。これにより、ホストキーがknown_hostsファイルに自動的に追加されます。
+
+#### 4.2. クラスタの構築
+
 以下のコマンドを実行して、Kubernetesクラスタを構築します：
 
 ```bash
@@ -84,6 +98,30 @@ Kubernetesクラスタ構築後に、ArgoCDをインストールすることが�
 
 ```bash
 ansible-playbook -i inventories/prod/hosts.ini playbooks/argocd.yml
+```
+
+#### ArgoCDのURL
+マスターノードで以下のコマンドを実行して、NodePortのポート番号を調べます：
+
+```bash
+kubectl get svc argocd-server -n argocd
+```
+
+出力例：
+```
+NAME            TYPE       CLUSTER-IP      EXTERNAL-IP   PORT(S)                      AGE
+argocd-server   NodePort   10.108.190.89   <none>        80:30080/TCP,443:30443/TCP   5m
+```
+
+上記の例では、HTTPは30080ポート、HTTPSは30443ポートで公開されています。
+
+この場合ArgoCDのURLは以下の形式になります：
+- HTTP: `http://<WORKER_NODE_IP>:30080`
+- HTTPS: `https://<WORKER_NODE_IP>:30443`
+
+初期の管理者パスワードは、以下のコマンドで取得できます：
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
 ```
 
 ## ロールの詳細
@@ -113,6 +151,56 @@ ansible-playbook -i inventories/prod/hosts.ini playbooks/argocd.yml
 ### worker
 - masterノードからのjoinコマンドの取得
 - kubeadmによるクラスタへの参加
+
+### 6. プライベートコンテナレジストリのデプロイ（オプション）
+
+Kubernetesクラスタ構築後、プライベートコンテナレジストリをデプロイすることができます。このプレイブックは、クラスタ内でコンテナイメージを保存するためのプライベートレジストリをセットアップします。
+
+```bash
+ansible-playbook -i inventories/prod/hosts.ini playbooks/private-registry.yml
+```
+
+このプレイブックは、masterノード上で実行され、Kubernetesクラスタに以下のリソースを作成します：
+- `container-registry`名前空間
+- 永続ボリュームクレーム（PVC）を使用したストレージ
+- プライベートレジストリのDeployment（認証機能付き）
+- クラスタ内部からアクセスするためのService
+
+デフォルトでは、レジストリは5000番ポートで動作し、10GBのストレージが割り当てられます。これらの値は、プレイブック内の変数を編集することで変更できます。
+
+#### 認証機能について
+
+プライベートレジストリには、セキュリティ強化のための認証機能が組み込まれています。認証情報は`inventories/prod/group_vars/all-vault.yml`ファイルに定義されており、Ansible Vaultで暗号化されています。
+
+デフォルトでは以下の認証情報が設定されています：
+- ユーザー名: `registry_user`
+- パスワード: `registry_password`
+
+##### Ansible Vaultの操作方法
+
+認証情報の編集や暗号化を行うには、以下のコマンドを使用します：
+
+1. Vaultファイルの編集:
+   ```bash
+   ansible-vault edit inventories/prod/group_vars/all-vault.yml
+   ```
+
+2. Vaultファイルの暗号化（既に暗号化されている場合は不要）:
+   ```bash
+   ansible-vault encrypt inventories/prod/group_vars/all-vault.yml
+   ```
+
+3. Vaultファイルの復号化:
+   ```bash
+   ansible-vault decrypt inventories/prod/group_vars/all-vault.yml
+   ```
+
+4. Vaultファイルの表示:
+   ```bash
+   ansible-vault view inventories/prod/group_vars/all-vault.yml
+   ```
+
+認証機能を無効にする場合は、プレイブック内の`registry_auth_enabled`を`false`に設定してください。
 
 ## 注意事項
 

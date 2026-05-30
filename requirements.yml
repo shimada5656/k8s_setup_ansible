@@ -3,3 +3,5 @@ collections:
     version: ">=2.1.0"
   - name: community.general
     version: ">=12.6.0"
+  - name: kubernetes.core
+    version: ">=2.0.0"
