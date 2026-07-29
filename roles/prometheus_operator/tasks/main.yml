@@ -1,0 +1,58 @@
+
+- name: Ensure Helm 3 binary is present (version 3.13.0)
+  ansible.builtin.get_url:
+    url: https://get.helm.sh/helm-v3.13.0-linux-amd64.tar.gz
+    dest: /tmp/helm-v3.13.0-linux-amd64.tar.gz
+    mode: '0644'
+  become: true
+
+- name: Extract Helm 3 binary
+  ansible.builtin.unarchive:
+    src: /tmp/helm-v3.13.0-linux-amd64.tar.gz
+    dest: /usr/local/bin/
+    remote_src: true
+    creates: /usr/local/bin/linux-amd64/helm
+  become: true
+
+- name: Move Helm 3 to /usr/local/bin/helm3
+  ansible.builtin.command: mv /usr/local/bin/linux-amd64/helm /usr/local/bin/helm3
+  args:
+    creates: /usr/local/bin/helm3
+  become: true
+
+- name: Ensure helm3 is executable
+  ansible.builtin.file:
+    path: /usr/local/bin/helm3
+    mode: '0755'
+    state: file
+  become: true
+
+- name: Add prometheus-community Helm repository
+  kubernetes.core.helm_repository:
+    name: prometheus-community
+    repo_url: https://prometheus-community.github.io/helm-charts
+    state: present
+    binary_path: /usr/local/bin/helm3
+    kubeconfig: /etc/kubernetes/admin.conf
+
+- name: Copy Helm values file to remote host
+  ansible.builtin.copy:
+    src: "{{ role_path }}/files/values.yaml"
+    dest: /tmp/prometheus-values.yaml
+    mode: '0644'
+    owner: root
+    group: root
+  become: true
+
+- name: Install kube-prometheus-stack chart
+  kubernetes.core.helm:
+    name: kube-prometheus-stack
+    chart_ref: prometheus-community/kube-prometheus-stack
+    release_namespace: monitoring
+    create_namespace: true
+    values_files:
+      - "/tmp/prometheus-values.yaml"
+    state: present
+    wait: true
+    binary_path: /usr/local/bin/helm3
+    kubeconfig: /etc/kubernetes/admin.conf

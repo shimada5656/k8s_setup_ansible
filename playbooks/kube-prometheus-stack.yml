@@ -1,0 +1,6 @@
+---
+- name: Deploy Prometheus Operator (kube-prometheus-stack) via Helm
+  hosts: master
+  become: true
+  roles:
+    - prometheus_operator

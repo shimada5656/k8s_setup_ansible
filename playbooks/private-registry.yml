@@ -9,16 +9,31 @@
     registry_image: "registry:2"
     registry_storage_path: "/var/lib/registry"
     registry_pvc_size: "10Gi"
-    # 認証設定（必要に応じて変更）
-    registry_auth_enabled: true
+    registry_auth_enabled: false
+    registry_username: "admin"
+    registry_password: "kvw7ptx@kta4JWP0fzr"
+    k8s_kubeconfig: /etc/kubernetes/admin.conf
 
   tasks:
+    - name: Ensure pip3 is installed on target
+      ansible.builtin.apt:
+        name: python3-pip
+        state: present
+        update_cache: yes
+      become: true
+
+    - name: Install Python kubernetes client library on target
+      ansible.builtin.pip:
+        name: kubernetes
+        executable: pip3
+      become: true
     - name: Create namespace for registry
       kubernetes.core.k8s:
         api_version: v1
         kind: Namespace
         name: "{{ registry_namespace }}"
         state: present
+        kubeconfig: "{{ k8s_kubeconfig }}"
 
     - name: Generate htpasswd file for registry authentication
       ansible.builtin.shell: |
@@ -27,6 +42,7 @@
         executable: /bin/bash
       when: registry_auth_enabled
       delegate_to: localhost
+      become: false
       run_once: true
 
     - name: Create secret for registry authentication
@@ -41,6 +57,7 @@
           type: Opaque
           data:
             htpasswd: "{{ lookup('file', '/tmp/htpasswd') | b64encode }}"
+        kubeconfig: "{{ k8s_kubeconfig }}"
       when: registry_auth_enabled
 
     - name: Create PersistentVolumeClaim for registry storage
@@ -58,7 +75,7 @@
             resources:
               requests:
                 storage: "{{ registry_pvc_size }}"
-
+        kubeconfig: "{{ k8s_kubeconfig }}"
     - name: Deploy private container registry
       kubernetes.core.k8s:
         state: present
@@ -105,6 +122,7 @@
                   - name: auth
                     secret:
                       secretName: "{{ registry_service_name }}-auth"
+        kubeconfig: "{{ k8s_kubeconfig }}"
 
     - name: Create service for registry
       kubernetes.core.k8s:
@@ -123,3 +141,4 @@
                 port: "{{ registry_port }}"
                 targetPort: "{{ registry_port }}"
             type: ClusterIP
+        kubeconfig: "{{ k8s_kubeconfig }}"
